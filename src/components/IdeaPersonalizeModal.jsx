@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import LoadingState from "./LoadingState";
 import { generatePersonalizedIdea } from "../lib/gemini";
-import { STORAGE_KEYS, readStorage, upsertRecordMap } from "../lib/storage";
+import { STORAGE_KEYS, readStorage, upsertRecordMap, getProgress, toggleMilestone } from "../lib/storage";
+import { trackRoadmapCreated } from "../lib/analytics";
 
 const WEEKLY_TIME_OPTIONS = ["<5 hrs", "5-10 hrs", "10+ hrs"];
 const GOAL_OPTIONS = ["Resume", "Learn", "Hackathon", "Internship", "Open Source"];
@@ -43,6 +44,12 @@ function IdeaPersonalizeModal({ idea, onClose }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
+  const [progress, setProgress] = useState({ completed: [], lastActiveDate: null, streak: 0 });
+
+  const roadmapId = idea?.id ? `idea_${idea.id}` : null;
+  const totalPhases = result?.suggestedTimeline?.length || 0;
+  const completedCount = progress.completed.length;
+  const progressPercent = totalPhases > 0 ? Math.round((completedCount / totalPhases) * 100) : 0;
 
   useEffect(() => {
     if (!idea) {
@@ -59,6 +66,10 @@ function IdeaPersonalizeModal({ idea, onClose }) {
     setWeeklyTime(WEEKLY_TIME_OPTIONS[1]);
     setGoal(GOAL_OPTIONS[0]);
     setContext("");
+
+    if (roadmapId) {
+      setProgress(getProgress(roadmapId));
+    }
   }, [idea]);
 
   const canGenerate = useMemo(() => knownTech.trim().length > 0 && !loading, [knownTech, loading]);
@@ -90,11 +101,27 @@ function IdeaPersonalizeModal({ idea, onClose }) {
 
       setResult(output);
       upsertRecordMap(STORAGE_KEYS.IDEA_PERSONALIZATIONS, idea.id, output);
+
+      trackRoadmapCreated({
+        roadmapId,
+        title: idea.title,
+        totalPhases: output.suggestedTimeline?.length || 0,
+        context: idea.domain || idea.title,
+      });
+
+      // Reset progress for fresh generation
+      setProgress({ completed: [], lastActiveDate: null, streak: 0 });
     } catch (err) {
       setError(err.message || "Unable to generate right now. Please try again.");
     } finally {
       setLoading(false);
     }
+  }
+
+  function handleTogglePhase(phaseIndex) {
+    if (!roadmapId) return;
+    const { updated } = toggleMilestone(roadmapId, phaseIndex);
+    setProgress(updated);
   }
 
   async function handleCopy() {
@@ -230,6 +257,30 @@ function IdeaPersonalizeModal({ idea, onClose }) {
 
               {copyStatus && <p className="text-xs text-teal-200">{copyStatus}</p>}
 
+              {/* Progress bar */}
+              {totalPhases > 0 && (
+                <div className="pf-panel rounded-xl p-4">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-sm text-slate-300">
+                      {completedCount} of {totalPhases} phases complete
+                      <span className="ml-2 text-teal-400">{progressPercent}%</span>
+                    </span>
+                    {progress.streak > 0 && (
+                      <span className="flex items-center gap-1 text-sm text-amber-300">
+                        <span>&#128293;</span>
+                        <span>{progress.streak} day streak</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full rounded-full bg-teal-400 transition-all duration-500"
+                      style={{ width: `${progressPercent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
               <section className="pf-panel rounded-xl p-4">
                 <p className="text-xs uppercase tracking-wide text-slate-500">Adjusted Scope</p>
                 <p className="mt-2 text-sm leading-relaxed text-slate-200">{result.adjustedProjectScope}</p>
@@ -249,13 +300,46 @@ function IdeaPersonalizeModal({ idea, onClose }) {
               <section className="pf-panel rounded-xl p-4">
                 <p className="text-xs uppercase tracking-wide text-slate-500">Suggested Timeline</p>
                 <div className="mt-3 space-y-3">
-                  {(result.suggestedTimeline || []).map((phase, index) => (
-                    <div key={`${phase.phase}-${index}`} className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                      <p className="text-sm font-semibold text-slate-100">{phase.phase}</p>
-                      <p className="mt-1 text-sm text-slate-300">{phase.focus}</p>
-                      <p className="mt-1 text-xs text-slate-400">Deliverable: {phase.deliverable}</p>
-                    </div>
-                  ))}
+                  {(result.suggestedTimeline || []).map((phase, index) => {
+                    const isComplete = progress.completed.includes(index);
+                    return (
+                      <div
+                        key={`${phase.phase}-${index}`}
+                        className={`rounded-lg border p-3 transition-colors ${
+                          isComplete ? "border-teal-700/40 bg-teal-400/5" : "border-slate-800 bg-slate-900/60"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePhase(index)}
+                            aria-label={isComplete ? "Mark incomplete" : "Mark complete"}
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
+                              isComplete
+                                ? "border-teal-500 bg-teal-500/20 text-teal-300"
+                                : "border-slate-600 bg-transparent hover:border-slate-400"
+                            }`}
+                          >
+                            {isComplete && (
+                              <svg width="10" height="8" viewBox="0 0 10 8" fill="none">
+                                <path d="M1 4L3.5 6.5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                              </svg>
+                            )}
+                          </button>
+                          <p className={`text-sm font-semibold ${isComplete ? "text-teal-200" : "text-slate-100"}`}>
+                            {phase.phase}
+                          </p>
+                          {isComplete && (
+                            <span className="rounded-full border border-teal-700/40 bg-teal-400/10 px-2 py-0.5 text-xs text-teal-300">
+                              Done
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 pl-7 text-sm text-slate-300">{phase.focus}</p>
+                        <p className="mt-1 pl-7 text-xs text-slate-400">Deliverable: {phase.deliverable}</p>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
 
@@ -277,7 +361,7 @@ function IdeaPersonalizeModal({ idea, onClose }) {
                 <p className="text-xs uppercase tracking-wide text-slate-500">Execution Tips</p>
                 <ul className="mt-2 space-y-1 text-sm text-slate-300">
                   {(result.executionTips || []).map((tip, index) => (
-                    <li key={`${tip}-${index}`}>• {tip}</li>
+                    <li key={`${tip}-${index}`}>ï¿½ {tip}</li>
                   ))}
                 </ul>
               </section>

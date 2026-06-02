@@ -136,6 +136,69 @@ Constraints:
   return requestGeminiJson({ systemPrompt: GLOBAL_SYSTEM_PROMPT, userPrompt: prompt, temperature: 0.4 });
 }
 
+export async function generateProjectRecommendations({ milestoneTopic, phaseIndex, totalPhases, roadmapTitle }) {
+  const difficultyLevel = phaseIndex === 0 ? "beginner" : phaseIndex < totalPhases - 1 ? "intermediate" : "advanced";
+
+  const prompt = `
+Recommend 3 open source GitHub projects for a student who just completed this learning milestone.
+
+Roadmap: ${roadmapTitle || "General Tech Roadmap"}
+Milestone completed: ${milestoneTopic}
+Student level at this stage: ${difficultyLevel} (phase ${phaseIndex + 1} of ${totalPhases})
+
+Return a JSON array of exactly 3 objects:
+[
+  {
+    "name": "string — short display name of the project",
+    "repoPath": "string — owner/repo format e.g. 'facebook/react'",
+    "description": "string — one sentence what this project does",
+    "whyRelevant": "string — one sentence connecting this repo to the completed milestone topic",
+    "difficulty": "Beginner" | "Intermediate" | "Advanced"
+  }
+]
+
+Rules:
+- Only use well-known, popular, actively maintained real repositories that definitely exist on GitHub
+- Pick projects that directly use the concept from the completed milestone
+- Order them beginner → intermediate → advanced contribution complexity
+- Use real owner/repo paths that actually exist (e.g. 'torvalds/linux', 'microsoft/vscode', 'vercel/next.js')
+- Do not invent repository names
+`;
+
+  const result = await requestGeminiJson({ systemPrompt: GLOBAL_SYSTEM_PROMPT, userPrompt: prompt, temperature: 0.3 });
+  return Array.isArray(result) ? result : [];
+}
+
+export async function generateProjectBrief({ roadmapTitle, completedPhaseNames, targetGoal }) {
+  const prompt = `
+Create a project brief and README template for a student who has completed these learning milestones.
+
+Roadmap: ${roadmapTitle}
+Completed milestones: ${completedPhaseNames.join(", ")}
+Student's goal: ${targetGoal || "Internship"}
+
+Return JSON with this exact shape:
+{
+  "prd": {
+    "title": "string — short project name (3-5 words)",
+    "problemStatement": "string — 2-3 sentences explaining what real problem this project solves",
+    "features": ["string — one MVP feature each, 5-7 total, specific and buildable"],
+    "techStack": ["string — specific technologies from the completed milestones"],
+    "buildSteps": ["string — 6-8 ordered actionable steps to build this project from scratch"]
+  },
+  "readmeTemplate": "string — complete GitHub README in markdown. Include sections: project title as # heading, short description, ## Tech Stack, ## Features (bullet list), ## Getting Started (with placeholder commands), ## How to Contribute, ## License. Use real markdown formatting. Do NOT describe what to write — write the actual content."
+}
+
+Rules:
+- The project must use only concepts from the completed milestones, nothing beyond
+- Features should be completable in 3-4 weeks by a college student working part-time
+- README must be actual markdown content, ready to copy-paste to GitHub
+- Keep language practical, not motivational
+`;
+
+  return requestGeminiJson({ systemPrompt: GLOBAL_SYSTEM_PROMPT, userPrompt: prompt, temperature: 0.5 });
+}
+
 export async function generatePersonalizedSkillRoadmap({
   skillName,
   baseRoadmap,

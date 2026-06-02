@@ -5,6 +5,7 @@ import LoadingState from "../components/LoadingState";
 import RoadmapResultPanel from "../components/RoadmapResultPanel";
 import { generateCustomRoadmap } from "../lib/gemini";
 import { STORAGE_KEYS, readStorage, upsertRecordMap } from "../lib/storage";
+import { trackRoadmapCreated } from "../lib/analytics";
 
 const INTEREST_TAGS = ["Web", "ML", "Mobile", "Core", "Research", "Startups", "Placements", "GATE", "MBA"];
 const GOAL_OPTIONS = ["Internship", "Placement", "Personal Project", "Hackathon", "Higher Studies", "Startup"];
@@ -93,13 +94,22 @@ function BuildRoadmapPage() {
         extraNotes: form.extraNotes,
       });
 
+      const roadmapId = `custom_${Date.now()}`;
       const decorated = {
         ...output,
         targetGoal: form.targetGoal,
+        id: roadmapId,
       };
 
       setRoadmap(decorated);
       upsertRecordMap(STORAGE_KEYS.CUSTOM_ROADMAPS, "latest", decorated);
+
+      trackRoadmapCreated({
+        roadmapId,
+        title: output.roadmapTitle,
+        totalPhases: output.phases?.length || 0,
+        context: form.targetGoal,
+      });
     } catch (err) {
       setError(err.message || "Could not generate roadmap right now.");
     } finally {
@@ -277,7 +287,7 @@ function BuildRoadmapPage() {
       {loading && <LoadingState message="Gemini is crafting your phase-wise roadmap..." />}
       {copyStatus && <p className="text-sm text-teal-200">{copyStatus}</p>}
 
-      <RoadmapResultPanel roadmap={roadmap} onCopyStatus={setCopyStatus} />
+      <RoadmapResultPanel roadmap={roadmap} roadmapId={roadmap?.id} onCopyStatus={setCopyStatus} />
     </div>
   );
 }
